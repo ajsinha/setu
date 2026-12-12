@@ -1,0 +1,61 @@
+# Entities from the NIC Attributes file (public structure data).
+# Every column name below comes from memory of the Federal Reserve NIC data
+# dictionary and could NOT be confirmed offline. Each is marked VERIFY.
+source_id = "nic.attributes"
+trust = "official"
+# Evidence clustering origin. VERIFY: no per-row origin field is known; the entity id is a stand-in.
+origin_key = "ID_RSSD"
+
+[label]
+any_of = ["public"]
+
+[fetch]
+# VERIFY: download page and file names.
+base_urls = ["https://www.ffiec.gov/npw/FinancialReport/DataDownload"]
+max_requests_per_second = 0.2
+user_agent_template = "setu/{version} (+{contact})"
+snapshot_cadence = "quarterly"
+
+[fetch.backoff]
+initial_ms = 2000
+factor = 2.0
+max_ms = 120000
+max_retries = 5
+
+[record]
+format = "csv"
+delimiter = ","
+# VERIFY: published as CSV_ATTRIBUTES_ACTIVE (zip). The closed-entities file
+# needs a sibling source; history before today depends on it.
+resource = "CSV_ATTRIBUTES_ACTIVE.ZIP"
+columns = [
+  "ID_RSSD",     # VERIFY: may carry a leading '#' in the header row
+  "NM_LGL",      # VERIFY
+  "ENTITY_TYPE", # VERIFY: code values below also unconfirmed
+  "BHC_IND",     # VERIFY
+]
+
+[[mapping]]
+kind = "entity"
+rule_id = "nic.attr.legal_entity"
+iri = "urn:setu:nic:rssd:{ID_RSSD}"
+class = "LegalEntity"
+name_field = "NM_LGL"
+
+[[mapping]]
+kind = "entity"
+rule_id = "nic.attr.bank_holding_company"
+iri = "urn:setu:nic:rssd:{ID_RSSD}"
+class = "BankHoldingCompany"
+name_field = "NM_LGL"
+when = { field = "BHC_IND", equals = "1" } # VERIFY: indicator value
+
+[[mapping]]
+kind = "entity"
+rule_id = "nic.attr.insured_depository_inst"
+iri = "urn:setu:nic:rssd:{ID_RSSD}"
+class = "InsuredDepositoryInst"
+name_field = "NM_LGL"
+# VERIFY: entity-type codes for insured depository institutions
+# (national, state member, nonmember, savings).
+when = { field = "ENTITY_TYPE", one_of = ["NAT", "SMB", "NMB", "SAV"] }

@@ -1,0 +1,33 @@
+id: urn:setu:nic:ontology
+name: nic
+description: Minimal ontology for milestone 1 (control chains from public structure data).
+
+classes:
+  LegalEntity:
+    description: Any legal entity with a regulator-assigned identifier.
+  BankHoldingCompany:
+    description: A legal entity registered as a bank holding company.
+    is_a: LegalEntity
+  InsuredDepositoryInst:
+    description: A legal entity that is an insured depository institution.
+    is_a: LegalEntity
+
+slots:
+  controls:
+    description: Subject exercises control over object during the valid time.
+    domain: LegalEntity
+    range: LegalEntity
+    annotations:
+      setu:valid_time: true
+      setu:render: "{subject} controls {object}"
+      setu:claims:
+        - "{subject} controlled {object} from {valid_from} to {valid_to}"
+  subsidiary_of:
+    description: Subject is a subsidiary of object during the valid time.
+    domain: LegalEntity
+    range: LegalEntity
+    annotations:
+      setu:valid_time: true
+      setu:render: "{subject} is a subsidiary of {object}"
+      setu:claims:
+        - "{subject} was a subsidiary of {object} from {valid_from} to {valid_to}"

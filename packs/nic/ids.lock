@@ -1,0 +1,20 @@
+# Append-only. Ids are never reused.
+[classes]
+BankHoldingCompany = 1
+InsuredDepositoryInst = 2
+LegalEntity = 3
+
+[predicates]
+controls = 1
+subsidiary_of = 2
+
+[rules]
+"nic.attr.bank_holding_company" = 1
+"nic.attr.insured_depository_inst" = 2
+"nic.attr.legal_entity" = 3
+"nic.rel.controls" = 4
+"nic.rel.subsidiary_of" = 5
+
+[sources]
+"nic.attributes" = 1
+"nic.relationships" = 2

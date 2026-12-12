@@ -1,0 +1,14 @@
+name = "nic"
+version = "0.1.0"
+kind = "domain"
+pack_format = 1
+iri_namespace = "urn:setu:nic:"
+licence = "Apache-2.0"
+# A language pack dependency is added once a language pack exists.
+depends = []
+builtin_adapters = []
+
+[data_licences]
+# VERIFY: confirm the Federal Reserve's stated terms for NIC public data.
+"nic.attributes" = "US-government-public-domain"
+"nic.relationships" = "US-government-public-domain"

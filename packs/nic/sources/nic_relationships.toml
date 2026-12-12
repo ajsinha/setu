@@ -1,0 +1,62 @@
+# Control edges from the NIC Relationships file.
+# Column names are from memory of the Federal Reserve NIC data dictionary and
+# could NOT be confirmed offline. Each is marked VERIFY.
+source_id = "nic.relationships"
+trust = "official"
+# Evidence clustering origin. VERIFY: no per-row origin field is known; the entity id is a stand-in.
+origin_key = "ID_RSSD_PARENT" # VERIFY: stand-in, see attributes source
+
+[label]
+any_of = ["public"]
+
+[fetch]
+# VERIFY: download page and file names.
+base_urls = ["https://www.ffiec.gov/npw/FinancialReport/DataDownload"]
+max_requests_per_second = 0.2
+user_agent_template = "setu/{version} (+{contact})"
+snapshot_cadence = "quarterly"
+
+[fetch.backoff]
+initial_ms = 2000
+factor = 2.0
+max_ms = 120000
+max_retries = 5
+
+[record]
+format = "csv"
+delimiter = ","
+resource = "CSV_RELATIONSHIPS.ZIP" # VERIFY
+columns = [
+  "ID_RSSD_PARENT",    # VERIFY: may carry a leading '#'
+  "ID_RSSD_OFFSPRING", # VERIFY
+  "DT_START",          # VERIFY: relationship start date
+  "DT_END",            # VERIFY: relationship end date
+  "CTRL_IND",          # VERIFY: control indicator
+  "PCT_EQUITY",        # VERIFY: percent equity
+]
+
+[[mapping]]
+kind = "edge"
+rule_id = "nic.rel.controls"
+subject = "urn:setu:nic:rssd:{ID_RSSD_PARENT}"
+predicate = "controls"
+object = { type = "iri", template = "urn:setu:nic:rssd:{ID_RSSD_OFFSPRING}" }
+when = { field = "CTRL_IND", equals = "1" } # VERIFY: indicator value
+valid_from = "DT_START"
+valid_to = "DT_END"
+date_format = "MM/DD/YYYY"          # VERIFY: files may carry a time of day
+open_end_sentinel = "12/31/9999"    # VERIFY: marker for a still-open relationship
+qualifiers = { pct_equity = "PCT_EQUITY" }
+
+[[mapping]]
+kind = "edge"
+rule_id = "nic.rel.subsidiary_of"
+subject = "urn:setu:nic:rssd:{ID_RSSD_OFFSPRING}"
+predicate = "subsidiary_of"
+object = { type = "iri", template = "urn:setu:nic:rssd:{ID_RSSD_PARENT}" }
+when = { field = "CTRL_IND", equals = "1" } # VERIFY
+valid_from = "DT_START"
+valid_to = "DT_END"
+date_format = "MM/DD/YYYY"          # VERIFY
+open_end_sentinel = "12/31/9999"    # VERIFY
+qualifiers = { pct_equity = "PCT_EQUITY" }

@@ -11,6 +11,8 @@ workspace = true
 setu-extract = { path = "../setu-extract" }
 setu-server = { path = "../setu-server" }
 setu-cert = { path = "../setu-cert" }
+clap = { version = "4.6.10", features = ["derive"] }
+setu-ontology = { version = "0.0.0", path = "../setu-ontology" }
 
 [[bin]]
 name = "setu"
