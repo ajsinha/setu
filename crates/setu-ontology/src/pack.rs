@@ -79,6 +79,10 @@ fn list_files(dir: &Path) -> Result<Vec<String>, PackError> {
             let entry = entry.map_err(|e| PackError::io(cur, &e))?;
             let path = entry.path();
             if path.is_dir() {
+                // Test fixtures are not part of the pack's content.
+                if cur == root && entry.file_name() == "fixtures" {
+                    continue;
+                }
                 walk(root, &path, out)?;
             } else {
                 let rel = path

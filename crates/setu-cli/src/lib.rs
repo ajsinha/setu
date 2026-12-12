@@ -4,6 +4,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use setu_ontology::Pack;
+
+mod cmd;
 
 #[derive(Parser)]
 #[command(name = "setu", version, about = "Setu command line")]
@@ -18,6 +21,59 @@ enum Command {
     Pack {
         #[command(subcommand)]
         action: PackAction,
+    },
+    /// Generate a dev Ed25519 key (secret to FILE, public to FILE.pub).
+    Keygen {
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Ingest inputs through a pack and write a signed segment.
+    Compile {
+        #[arg(long)]
+        pack: PathBuf,
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// Secret key file from `keygen`.
+        #[arg(long)]
+        key: PathBuf,
+        /// Raw store directory (default: OUT/raw).
+        #[arg(long)]
+        raw: Option<PathBuf>,
+        /// Import time recorded in raw-store sidecars only (default: now).
+        #[arg(long)]
+        import_time: Option<String>,
+        /// Publication day for the document table, YYYY-MM-DD.
+        #[arg(long, default_value = "1970-01-01")]
+        pub_day: String,
+    },
+    /// Validate a segment and print its summary.
+    Inspect {
+        segment: PathBuf,
+        /// Trusted public key file (default: trusted.pub beside the segment).
+        #[arg(long)]
+        trusted: Option<PathBuf>,
+    },
+    /// Point-in-time transitive query from one entity.
+    Query {
+        #[arg(long)]
+        segment: PathBuf,
+        #[arg(long)]
+        pack: PathBuf,
+        /// Entity key (32 hex digits), IRI, or exact name.
+        #[arg(long)]
+        from: String,
+        /// Predicate name from the pack ontology.
+        #[arg(long)]
+        pred: String,
+        /// Valid-time date, YYYY-MM-DD.
+        #[arg(long)]
+        at: String,
+        #[arg(long, default_value_t = 10)]
+        depth: u32,
+        #[arg(long)]
+        trusted: Option<PathBuf>,
     },
 }
 
@@ -42,7 +98,40 @@ where
             return ExitCode::from(u8::from(e.use_stderr()) * 2);
         }
     };
-    match cli.command {
+    let result = match cli.command {
+        Some(Command::Keygen { out }) => cmd::keygen(&out),
+        Some(Command::Compile {
+            pack,
+            input,
+            out,
+            key,
+            raw,
+            import_time,
+            pub_day,
+        }) => cmd::compile(&pack, &input, &out, &key, raw, import_time, &pub_day),
+        Some(Command::Inspect { segment, trusted }) => cmd::inspect(&segment, trusted),
+        Some(Command::Query {
+            segment,
+            pack,
+            from,
+            pred,
+            at,
+            depth,
+            trusted,
+        }) => cmd::query(&segment, &pack, &from, &pred, &at, depth, trusted),
+        other => return run_pack(other),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_pack(command: Option<Command>) -> ExitCode {
+    match command {
         None => {
             println!(
                 "setu {}: no command given; try --help",
@@ -52,7 +141,7 @@ where
         }
         Some(Command::Pack {
             action: PackAction::Validate { dir },
-        }) => match setu_ontology::Pack::load(&dir) {
+        }) => match Pack::load(&dir) {
             Ok(p) => {
                 println!(
                     "ok {} {} pack_hash={} classes={} predicates={} sources={}",
@@ -85,5 +174,6 @@ where
                 }
             }
         }
+        Some(_) => unreachable!("handled in run"),
     }
 }
