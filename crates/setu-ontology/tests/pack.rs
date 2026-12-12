@@ -94,20 +94,6 @@ fn toy_pack_loads() {
 }
 
 #[test]
-fn every_shipped_pack_validates() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
-    let mut n = 0;
-    for e in fs::read_dir(root).unwrap() {
-        let d = e.unwrap().path();
-        if d.join("pack.toml").exists() {
-            Pack::load(&d).unwrap_or_else(|e| panic!("{}: {e}", d.display()));
-            n += 1;
-        }
-    }
-    assert!(n >= 1, "no shipped pack found");
-}
-
-#[test]
 fn unknown_parent_class() {
     let e = load_err(|d| {
         write(

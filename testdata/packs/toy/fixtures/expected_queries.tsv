@@ -1,0 +1,10 @@
+# from_iri<TAB>predicate<TAB>at<TAB>depth<TAB>chains (a>b>c), sorted, ';'-separated; hand-written from the CSV files
+urn:setu:toy:item:1000001	contains	2024-06-30	10	urn:setu:toy:item:1000001>urn:setu:toy:item:1000003;urn:setu:toy:item:1000001>urn:setu:toy:item:1000003>urn:setu:toy:item:1000011;urn:setu:toy:item:1000001>urn:setu:toy:item:1000003>urn:setu:toy:item:1000012
+urn:setu:toy:item:1000001	contains	2015-06-30	10	urn:setu:toy:item:1000001>urn:setu:toy:item:1000003;urn:setu:toy:item:1000001>urn:setu:toy:item:1000003>urn:setu:toy:item:1000011;urn:setu:toy:item:1000001>urn:setu:toy:item:1000003>urn:setu:toy:item:1000012;urn:setu:toy:item:1000001>urn:setu:toy:item:1000013
+urn:setu:toy:item:1000001	contains	2009-01-01	10	urn:setu:toy:item:1000001>urn:setu:toy:item:1000003;urn:setu:toy:item:1000001>urn:setu:toy:item:1000013
+urn:setu:toy:item:1000001	contains	2024-06-30	1	urn:setu:toy:item:1000001>urn:setu:toy:item:1000003
+urn:setu:toy:item:1000002	contains	2024-06-30	10	urn:setu:toy:item:1000002>urn:setu:toy:item:1000014;urn:setu:toy:item:1000002>urn:setu:toy:item:1000014>urn:setu:toy:item:1000015
+urn:setu:toy:item:1000002	contains	2026-01-01	10	urn:setu:toy:item:1000002>urn:setu:toy:item:1000014;urn:setu:toy:item:1000002>urn:setu:toy:item:1000014>urn:setu:toy:item:1000015;urn:setu:toy:item:1000002>urn:setu:toy:item:1000015
+urn:setu:toy:item:1000015	part_of	2026-01-01	10	urn:setu:toy:item:1000015>urn:setu:toy:item:1000002;urn:setu:toy:item:1000015>urn:setu:toy:item:1000014;urn:setu:toy:item:1000015>urn:setu:toy:item:1000014>urn:setu:toy:item:1000002
+urn:setu:toy:item:1000011	contains	2024-06-30	10	
+urn:setu:toy:item:1000003	contains	2024-06-30	10	urn:setu:toy:item:1000003>urn:setu:toy:item:1000011;urn:setu:toy:item:1000003>urn:setu:toy:item:1000012

@@ -1,0 +1,48 @@
+# Toy items source: entities.
+source_id = "toy.items"
+trust = "official"
+origin_key = "ITEM_ID"
+
+[label]
+any_of = ["public"]
+
+[fetch]
+base_urls = ["https://example.invalid/toy"]
+max_requests_per_second = 0.2
+user_agent_template = "setu/{version} (+{contact})"
+snapshot_cadence = "quarterly"
+
+[fetch.backoff]
+initial_ms = 2000
+factor = 2.0
+max_ms = 120000
+max_retries = 5
+
+[record]
+format = "csv"
+delimiter = ","
+resource = "TOY_ITEMS.CSV"
+columns = ["ITEM_ID", "NAME", "KIND", "TOP_FLAG"]
+
+[[mapping]]
+kind = "entity"
+rule_id = "toy.item.item"
+iri = "urn:setu:toy:item:{ITEM_ID}"
+class = "Item"
+name_field = "NAME"
+
+[[mapping]]
+kind = "entity"
+rule_id = "toy.item.widget"
+iri = "urn:setu:toy:item:{ITEM_ID}"
+class = "Widget"
+name_field = "NAME"
+when = { field = "TOP_FLAG", equals = "1" }
+
+[[mapping]]
+kind = "entity"
+rule_id = "toy.item.part"
+iri = "urn:setu:toy:item:{ITEM_ID}"
+class = "Part"
+name_field = "NAME"
+when = { field = "KIND", one_of = ["PA", "PB", "PC", "PD"] }

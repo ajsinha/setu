@@ -15,14 +15,8 @@ fn s(p: &Path) -> &std::ffi::OsStr {
 }
 
 fn pack_dir() -> PathBuf {
-    let packs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packs");
-    let mut found: Vec<PathBuf> = std::fs::read_dir(packs)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.join("fixtures/expected_queries.tsv").is_file())
-        .collect();
-    found.sort();
-    found.remove(0)
+    // H.1.4: core tests run only against the toy pack in the test tree.
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/packs/toy")
 }
 
 struct Built {
@@ -136,7 +130,7 @@ fn smoke_keygen_compile_inspect_query() {
         "{text}"
     );
     let (_, pred) = first_case();
-    let o = query(&b, "Alder Ridge Capital Corp", &pred, "2024-06-30", "10");
+    let o = query(&b, "Widget Alpha", &pred, "2024-06-30", "10");
     assert!(o.status.success());
     assert_eq!(chains(&String::from_utf8_lossy(&o.stdout)).len(), 3);
 }
@@ -171,8 +165,8 @@ fn bad_inputs_fail_cleanly() {
     let (_, p) = first_case();
     for (from, pred, at) in [
         ("Nobody", p.as_str(), "2024-01-01"),
-        ("Alder Ridge Capital Corp", "no_such_pred", "2024-01-01"),
-        ("Alder Ridge Capital Corp", p.as_str(), "2024-13-01"),
+        ("Widget Alpha", "no_such_pred", "2024-01-01"),
+        ("Widget Alpha", p.as_str(), "2024-13-01"),
     ] {
         let o = query(&b, from, pred, at, "3");
         assert_eq!(o.status.code(), Some(1));

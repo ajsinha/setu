@@ -1,0 +1,20 @@
+# Append-only. Ids are never reused.
+[classes]
+Widget = 1
+Part = 2
+Item = 3
+
+[predicates]
+contains = 1
+part_of = 2
+
+[rules]
+"toy.item.item" = 1
+"toy.item.widget" = 2
+"toy.item.part" = 3
+"toy.link.contains" = 4
+"toy.link.part_of" = 5
+
+[sources]
+"toy.items" = 1
+"toy.links" = 2

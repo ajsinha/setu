@@ -8,14 +8,8 @@ use setu_build::{CompileOptions, NodeStore, check_pack, entity_key, open_segment
 use setu_cert::SigningKey;
 
 fn pack_dir() -> PathBuf {
-    let packs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packs");
-    let mut found: Vec<PathBuf> = std::fs::read_dir(packs)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.join("fixtures/input").is_dir())
-        .collect();
-    found.sort();
-    found.remove(0)
+    // H.1.4: core tests run only against the toy pack in the test tree.
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/packs/toy")
 }
 
 fn files_of(dir: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -143,7 +137,7 @@ fn opens_with_trusted_key_and_resolves_names() {
         .next()
         .unwrap();
     let by_iri = store.resolve(iri, ns).unwrap();
-    let by_name = store.resolve("Alder Ridge Capital Corp", ns).unwrap();
+    let by_name = store.resolve("Widget Alpha", ns).unwrap();
     assert_eq!(by_iri, by_name);
     let hexkey = setu_cert::hash::hex(&entity_key(iri));
     assert_eq!(store.resolve(&hexkey, ns).unwrap(), by_iri);
@@ -335,10 +329,8 @@ fn output_directory_rules() {
     let empty = tmp.path().join("empty");
     std::fs::create_dir(&empty).unwrap();
     run(&key, &empty, "t");
-    // Force replaces the whole directory.
-    std::fs::write(out.join("stray"), b"x").unwrap();
+    // Force replaces a Setu output directory as a whole.
     let r2 = try_run(&k2, &out, "t", true).unwrap();
-    assert!(!out.join("stray").exists());
     assert_eq!(
         r1.segment_id, r2.segment_id,
         "signatures are not in segment_id"
@@ -346,6 +338,62 @@ fn output_directory_rules() {
     let vk1 = read_verifying_key(&setu_build::keys::pub_path(&kf)).unwrap();
     assert!(open_segment(&r2.segment_dir, &[vk1], None).is_err());
     open_segment(&r2.segment_dir, &[k2.verifying_key()], None).unwrap();
+    let leftovers: Vec<_> = std::fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with('.'))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+/// `--force` only replaces something that looks like a Setu output: it
+/// refuses any other directory and leaves it untouched.
+#[test]
+fn force_refuses_foreign_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let kf = tmp.path().join("key");
+    generate(&kf).unwrap();
+    let key = read_signing_key(&kf).unwrap();
+    let before_of = |d: &Path| {
+        let mut v: Vec<_> = walk(d)
+            .into_iter()
+            .map(|p| (p.clone(), std::fs::read(&p).unwrap()))
+            .collect();
+        v.sort();
+        v
+    };
+    // An unrelated directory with data in it.
+    let other = tmp.path().join("other");
+    std::fs::create_dir_all(other.join("sub")).unwrap();
+    std::fs::write(other.join("sub/precious.txt"), b"keep").unwrap();
+    let snap = before_of(&other);
+    let e = try_run(&key, &other, "t", true).unwrap_err();
+    assert!(e.to_string().contains("not a Setu output"), "{e}");
+    assert_eq!(before_of(&other), snap);
+
+    // A real output directory plus one stray file, and one with a stray dir.
+    let out = tmp.path().join("o");
+    run(&key, &out, "t");
+    let good = before_of(&out);
+    std::fs::write(out.join("stray"), b"x").unwrap();
+    let e = try_run(&key, &out, "t", true).unwrap_err();
+    assert!(e.to_string().contains("not a Setu output"), "{e}");
+    assert!(out.join("stray").exists());
+    std::fs::remove_file(out.join("stray")).unwrap();
+    std::fs::create_dir(out.join("notes")).unwrap();
+    assert!(try_run(&key, &out, "t", true).is_err());
+    std::fs::remove_dir(out.join("notes")).unwrap();
+    assert_eq!(before_of(&out), good, "refusals changed nothing");
+
+    // A sidecar-only directory (no segment) is not an output either.
+    let partial = tmp.path().join("partial");
+    std::fs::create_dir(&partial).unwrap();
+    std::fs::write(partial.join("dict.bin"), b"").unwrap();
+    std::fs::write(partial.join("names.tsv"), b"").unwrap();
+    assert!(try_run(&key, &partial, "t", true).is_err());
+
+    // The genuine output is replaced.
+    try_run(&key, &out, "t", true).unwrap();
     let leftovers: Vec<_> = std::fs::read_dir(tmp.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

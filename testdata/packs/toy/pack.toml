@@ -1,0 +1,12 @@
+name = "toy"
+version = "0.1.0"
+kind = "domain"
+pack_format = 1
+iri_namespace = "urn:setu:toy:"
+licence = "Apache-2.0"
+depends = []
+builtin_adapters = []
+
+[data_licences]
+"toy.items" = "CC0-1.0"
+"toy.links" = "CC0-1.0"

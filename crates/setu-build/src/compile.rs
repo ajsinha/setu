@@ -134,6 +134,57 @@ fn is_empty_dir(p: &Path) -> Result<bool, BuildError> {
     Ok(rd.next().is_none())
 }
 
+/// True for the name of a segment directory: 64 lowercase hex digits.
+fn is_segment_name(n: &str) -> bool {
+    n.len() == 64 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Returns the first entry of `out` that a compile would not have written,
+/// or `None` when the directory holds exactly what compile writes: the
+/// sidecars `dict.bin` and `names.tsv`, an optional `raw` directory and at
+/// least one segment directory (64-hex name, regular files only). Symlinks
+/// count as foreign. Guards `--force`, which deletes the directory.
+fn foreign_entry(out: &Path) -> Result<Option<String>, BuildError> {
+    let mut sidecars = 0;
+    let mut segments = 0;
+    let mut entries: Vec<_> = std::fs::read_dir(out)
+        .map_err(|e| BuildError::io(out, &e))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| BuildError::io(out, &e))?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for e in entries {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let ty = e.file_type().map_err(|e| BuildError::io(out, &e))?;
+        let ok = if ty.is_file() {
+            let side = name == "dict.bin" || name == "names.tsv";
+            sidecars += usize::from(side);
+            side
+        } else if ty.is_dir() && name == "raw" {
+            true
+        } else if ty.is_dir() && is_segment_name(&name) {
+            let dir = e.path();
+            let mut flat = true;
+            for f in std::fs::read_dir(&dir).map_err(|e| BuildError::io(&dir, &e))? {
+                let f = f.map_err(|e| BuildError::io(&dir, &e))?;
+                flat &= f.file_type().is_ok_and(|t| t.is_file());
+            }
+            segments += usize::from(flat);
+            flat
+        } else {
+            false
+        };
+        if !ok {
+            return Ok(Some(name));
+        }
+    }
+    if sidecars != 2 || segments == 0 {
+        return Ok(Some(
+            "(missing dict.bin, names.tsv or segment directory)".to_owned(),
+        ));
+    }
+    Ok(None)
+}
+
 fn sibling(out: &Path, tag: &str) -> Result<PathBuf, BuildError> {
     let name = out
         .file_name()
@@ -151,11 +202,21 @@ impl Staging {
             if !out.is_dir() {
                 return Err(other(format!("{}: not a directory", out.display())));
             }
-            if !force && !is_empty_dir(out)? {
-                return Err(other(format!(
-                    "{}: output directory is not empty; pass --force to replace it",
-                    out.display()
-                )));
+            if !is_empty_dir(out)? {
+                if !force {
+                    return Err(other(format!(
+                        "{}: output directory is not empty; pass --force to replace it",
+                        out.display()
+                    )));
+                }
+                if let Some(stray) = foreign_entry(out)? {
+                    return Err(other(format!(
+                        "{}: refusing --force: not a Setu output directory (unexpected entry {:?}); \
+                         nothing was changed",
+                        out.display(),
+                        stray
+                    )));
+                }
             }
         }
         let dir = sibling(out, "staging")?;

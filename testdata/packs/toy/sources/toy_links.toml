@@ -1,0 +1,51 @@
+# Toy links source: valid-time edges.
+source_id = "toy.links"
+trust = "official"
+origin_key = "PARENT_ID"
+
+[label]
+any_of = ["public"]
+
+[fetch]
+base_urls = ["https://example.invalid/toy"]
+max_requests_per_second = 0.2
+user_agent_template = "setu/{version} (+{contact})"
+snapshot_cadence = "quarterly"
+
+[fetch.backoff]
+initial_ms = 2000
+factor = 2.0
+max_ms = 120000
+max_retries = 5
+
+[record]
+format = "csv"
+delimiter = ","
+resource = "TOY_LINKS.CSV"
+columns = ["PARENT_ID", "CHILD_ID", "START", "END", "LINK_FLAG", "QTY"]
+
+[[mapping]]
+kind = "edge"
+rule_id = "toy.link.contains"
+subject = "urn:setu:toy:item:{PARENT_ID}"
+predicate = "contains"
+object = { type = "iri", template = "urn:setu:toy:item:{CHILD_ID}" }
+when = { field = "LINK_FLAG", equals = "1" }
+valid_from = "START"
+valid_to = "END"
+date_format = "MM/DD/YYYY"
+open_end_sentinel = "12/31/9999"
+qualifiers = { qty = "QTY" }
+
+[[mapping]]
+kind = "edge"
+rule_id = "toy.link.part_of"
+subject = "urn:setu:toy:item:{CHILD_ID}"
+predicate = "part_of"
+object = { type = "iri", template = "urn:setu:toy:item:{PARENT_ID}" }
+when = { field = "LINK_FLAG", equals = "1" }
+valid_from = "START"
+valid_to = "END"
+date_format = "MM/DD/YYYY"
+open_end_sentinel = "12/31/9999"
+qualifiers = { qty = "QTY" }

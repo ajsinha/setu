@@ -1,0 +1,33 @@
+id: urn:setu:toy:ontology
+name: toy
+description: Domain-neutral toy ontology for core tests.
+
+classes:
+  Item:
+    description: Any catalogued item.
+  Widget:
+    description: An item that is a widget.
+    is_a: Item
+  Part:
+    description: An item that is a part.
+    is_a: Item
+
+slots:
+  contains:
+    description: Subject contains object during the valid time.
+    domain: Item
+    range: Item
+    annotations:
+      setu:valid_time: true
+      setu:render: "{subject} contains {object}"
+      setu:claims:
+        - "{subject} contained {object} from {valid_from} to {valid_to}"
+  part_of:
+    description: Subject is a part of object during the valid time.
+    domain: Item
+    range: Item
+    annotations:
+      setu:valid_time: true
+      setu:render: "{subject} is a part of {object}"
+      setu:claims:
+        - "{subject} was a part of {object} from {valid_from} to {valid_to}"

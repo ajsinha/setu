@@ -5,14 +5,8 @@ use setu_ingest::{IngestError, Object, RawStore, execute, find_source_file};
 use setu_ontology::Pack;
 
 fn pack_dir() -> PathBuf {
-    let packs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packs");
-    let mut found: Vec<PathBuf> = std::fs::read_dir(packs)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.join("fixtures/input").is_dir())
-        .collect();
-    found.sort();
-    found.remove(0)
+    // H.1.4: core tests run only against the toy pack in the test tree.
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/packs/toy")
 }
 
 #[test]
