@@ -1,0 +1,1 @@
+//! Setu norm crate (scaffold).

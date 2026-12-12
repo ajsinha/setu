@@ -1,0 +1,1 @@
+//! Setu store crate (scaffold).

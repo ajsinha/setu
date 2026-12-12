@@ -1,0 +1,17 @@
+[package]
+name = "setu-cli"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+setu-extract = { path = "../setu-extract" }
+setu-server = { path = "../setu-server" }
+setu-cert = { path = "../setu-cert" }
+
+[[bin]]
+name = "setu"
+path = "src/main.rs"

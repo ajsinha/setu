@@ -1,0 +1,1 @@
+//! Setu synth crate (scaffold).

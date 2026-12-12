@@ -1,0 +1,1 @@
+//! Setu server crate (scaffold).

@@ -1,0 +1,12 @@
+[package]
+name = "setu-assure"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+setu-traverse = { path = "../setu-traverse" }
+setu-cert = { path = "../setu-cert" }

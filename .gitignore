@@ -1,0 +1,5 @@
+# Confidential until patent filing: do not push
+docs/
+
+# Build output
+target/

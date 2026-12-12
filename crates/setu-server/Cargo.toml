@@ -1,0 +1,16 @@
+[package]
+name = "setu-server"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+setu-mcp = { path = "../setu-mcp" }
+setu-flight = { path = "../setu-flight" }
+
+[[bin]]
+name = "setu-server"
+path = "src/main.rs"

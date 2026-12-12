@@ -1,0 +1,1 @@
+//! Setu assure crate (scaffold).

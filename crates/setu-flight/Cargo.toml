@@ -1,0 +1,12 @@
+[package]
+name = "setu-flight"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+setu-store = { path = "../setu-store" }
+setu-authz = { path = "../setu-authz" }

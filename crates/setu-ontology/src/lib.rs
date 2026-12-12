@@ -1,0 +1,1 @@
+//! Setu ontology crate (scaffold).

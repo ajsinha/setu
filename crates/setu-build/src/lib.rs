@@ -1,0 +1,1 @@
+//! Setu build crate (scaffold).

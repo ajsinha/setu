@@ -1,0 +1,1 @@
+//! Setu lexicon crate (scaffold).

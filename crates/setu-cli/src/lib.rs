@@ -1,0 +1,1 @@
+//! Setu cli crate (scaffold).

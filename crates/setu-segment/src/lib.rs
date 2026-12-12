@@ -1,0 +1,1 @@
+//! Setu segment crate (scaffold).
