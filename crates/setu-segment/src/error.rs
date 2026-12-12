@@ -143,4 +143,7 @@ pub enum BuildError {
     /// No signing key given.
     #[error("no signing key")]
     NoSigner,
+    /// A non-row build input is malformed.
+    #[error("build inputs: {0}")]
+    Input(&'static str),
 }

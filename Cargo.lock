@@ -686,6 +686,7 @@ version = "0.0.0"
 name = "setu-build"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "setu-cert",
  "setu-ingest",
  "setu-ontology",

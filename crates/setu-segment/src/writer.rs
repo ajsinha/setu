@@ -6,7 +6,7 @@ use crate::format::{
     self, CoreFields, FORMAT_VERSION, MANIFEST_NAME, SIG_NAME, ceil_log2, encode_file, kind,
     merkle_levels, pack, roaring_encode, row_core,
 };
-use crate::manifest::{FileEntry, Manifest, StageA};
+use crate::manifest::{FileEntry, Manifest, PackRef, SidecarEntry, StageA, is_plain_name};
 use crate::types::{
     DocInfo, Dst, MAX_NODE_INDEX, NodeKeys, NodeKind, NodeRef, Row, dict_digest, encode_qual,
     literal_digest, node_key, qual_digest,
@@ -69,6 +69,13 @@ pub struct BuildInputs {
     pub parent_generation: Option<[u8; 32]>,
     /// Target generation.
     pub target_gen: u32,
+    /// Packs the rows were produced under (H.3). Recorded in the manifest
+    /// and in `build_id`.
+    pub packs: Vec<PackRef>,
+    /// Sidecar files bound to the segment (manifest `sidecars`). They are
+    /// derived from the other inputs; they are also hashed into `build_id`
+    /// so that equal `build_id` implies equal `segment_id` at this API.
+    pub sidecars: Vec<SidecarEntry>,
 }
 
 /// A built segment, in memory.
@@ -138,7 +145,8 @@ fn u64_of(n: usize) -> u64 {
 /// Rows are validated (B.2), literal destinations interned into `lit.tab`,
 /// rows sorted into canonical order and exact duplicates dropped. Every
 /// row's document must appear in `docs`; unreferenced documents are left
-/// out. The dictionary prefix recorded is the smallest one covering every
+/// out of `docs.tab` but every supplied document is a build input and is
+/// covered by `build_id`. The dictionary prefix recorded is the smallest one covering every
 /// referenced node.
 ///
 /// # Errors
@@ -162,6 +170,19 @@ pub fn build(
     }
     if u32::try_from(rows.len()).is_err() {
         return Err(BuildError::Limit("more than u32::MAX rows"));
+    }
+    let mut packs = inputs.packs.clone();
+    packs.sort();
+    if packs.windows(2).any(|w| w[0] == w[1]) {
+        return Err(BuildError::Input("duplicate pack entry"));
+    }
+    let mut sidecars = inputs.sidecars.clone();
+    sidecars.sort_by(|a, b| a.name.cmp(&b.name));
+    if sidecars.windows(2).any(|w| w[0].name == w[1].name) {
+        return Err(BuildError::Input("duplicate sidecar name"));
+    }
+    if sidecars.iter().any(|f| !is_plain_name(&f.name)) {
+        return Err(BuildError::Input("bad sidecar name"));
     }
 
     // Validate rows and the dictionary prefix they need.
@@ -553,7 +574,16 @@ pub fn build(
         acl.insert(r.acl_class);
     }
     let bkid = format::blind_key_id(blind_key);
-    let build_id = build_id(inputs, &doc_hashes, bkid, (ent_len, cset_len), &dict_digest);
+    let all_docs: Vec<[u8; 32]> = dmap.keys().copied().collect();
+    let build_id = build_id(
+        inputs,
+        &packs,
+        &sidecars,
+        &all_docs,
+        bkid,
+        (ent_len, cset_len),
+        &dict_digest,
+    );
     let manifest = Manifest {
         format_version: FORMAT_VERSION,
         build_id,
@@ -581,6 +611,8 @@ pub fn build(
         files: entries,
         stats_pred: stats_pred.into_iter().collect(),
         stats_method: stats_method.into_iter().collect(),
+        packs,
+        sidecars,
     };
     let manifest_bytes = manifest.to_cbor();
     let segment_id = derive_key("setu.v1.segment", &[&manifest_bytes]);
@@ -617,6 +649,8 @@ fn encode_offsets(items: &[Vec<u8>]) -> Vec<u8> {
 
 fn build_id(
     inputs: &BuildInputs,
+    packs: &[PackRef],
+    sidecars: &[SidecarEntry],
     doc_hashes: &[[u8; 32]],
     blind_key_id: [u8; 8],
     dict_len: (u32, u32),
@@ -660,6 +694,32 @@ fn build_id(
             ]),
         ),
         (Value::text("dict_digest"), b(dict_digest)),
+        (
+            Value::text("packs"),
+            Value::Array(
+                packs
+                    .iter()
+                    .map(|p| {
+                        Value::Array(vec![
+                            Value::text(&p.name),
+                            Value::text(&p.version),
+                            b(&p.pack_hash),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            Value::text("sidecars"),
+            Value::Array(
+                sidecars
+                    .iter()
+                    .map(|f| {
+                        Value::Array(vec![Value::text(&f.name), Value::Uint(f.len), b(&f.hash)])
+                    })
+                    .collect(),
+            ),
+        ),
     ]);
     derive_key("setu.v1.build", &[&cbor::encode(&v)])
 }

@@ -1,0 +1,27 @@
+# Generic words that appear as parts of pack names but are not domain vocabulary.
+# One per line; compared case-insensitively with separators removed.
+source
+sources
+start
+end
+active
+attributes
+attribute
+relationships
+relationship
+entity
+ontology
+public
+legal
+company
+csv
+zip
+official
+parent
+child
+offspring
+type
+equity
+name
+fixtures
+rule

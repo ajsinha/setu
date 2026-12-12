@@ -1,0 +1,30 @@
+[package]
+name = "setu-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Own workspace: fuzz/ is deliberately not a member of the main workspace.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+setu-cert = { path = "../crates/setu-cert" }
+setu-segment = { path = "../crates/setu-segment" }
+
+[[bin]]
+name = "unsigned_parsers"
+path = "fuzz_targets/unsigned_parsers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "segment_open"
+path = "fuzz_targets/segment_open.rs"
+test = false
+doc = false
+bench = false

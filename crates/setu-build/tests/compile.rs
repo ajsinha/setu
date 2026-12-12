@@ -1,8 +1,10 @@
+#![allow(clippy::many_single_char_names)]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use setu_build::keys::{generate, read_signing_key, read_verifying_key};
-use setu_build::{CompileOptions, NodeStore, entity_key, open_segment};
+use setu_build::{CompileOptions, NodeStore, check_pack, entity_key, open_segment};
 use setu_cert::SigningKey;
 
 fn pack_dir() -> PathBuf {
@@ -40,7 +42,12 @@ fn files_of(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-fn run(key: &SigningKey, out: &Path, import_time: &str) -> setu_build::CompileReport {
+fn try_run(
+    key: &SigningKey,
+    out: &Path,
+    import_time: &str,
+    force: bool,
+) -> Result<setu_build::CompileReport, setu_build::BuildError> {
     let dir = pack_dir();
     let pack = setu_ontology::Pack::load(&dir).unwrap();
     let raw = out.join("raw");
@@ -50,12 +57,16 @@ fn run(key: &SigningKey, out: &Path, import_time: &str) -> setu_build::CompileRe
             input_dir: &dir.join("fixtures/input"),
             out_dir: out,
             raw_dir: &raw,
+            force,
             key,
             import_time,
             pub_day: 0,
         },
     )
-    .unwrap()
+}
+
+fn run(key: &SigningKey, out: &Path, import_time: &str) -> setu_build::CompileReport {
+    try_run(key, out, import_time, false).unwrap()
 }
 
 #[test]
@@ -113,7 +124,10 @@ fn opens_with_trusted_key_and_resolves_names() {
     let out = tmp.path().join("o");
     let r = run(&key, &out, "t");
     let vk = read_verifying_key(&setu_build::keys::pub_path(&kf)).unwrap();
-    let (seg, store) = open_segment(&r.segment_dir, &[vk]).unwrap();
+    let pack = setu_ontology::Pack::load(&pack_dir()).unwrap();
+    let (seg, store) = open_segment(&r.segment_dir, &[vk], Some(&pack)).unwrap();
+    assert!(seg.manifest().compiler_version.contains(" src:"));
+    assert_eq!(seg.manifest().packs.len(), 1);
     assert_eq!(seg.row_count(), 14);
     let ns = setu_ontology::Pack::load(&pack_dir())
         .unwrap()
@@ -137,6 +151,205 @@ fn opens_with_trusted_key_and_resolves_names() {
     assert!(store.resolve(&format!("{ns}unknown:1"), ns).is_err());
     // A different key is not trusted.
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
-    assert!(open_segment(&r.segment_dir, &[other]).is_err());
+    assert!(open_segment(&r.segment_dir, &[other], None).is_err());
     let _ = NodeStore::read(&out).unwrap();
+}
+
+fn first_names(out: &Path) -> (String, String) {
+    let store = NodeStore::read(out).unwrap();
+    let named: Vec<&str> = store
+        .info
+        .iter()
+        .filter(|n| !n.name.is_empty())
+        .map(|n| n.name.as_str())
+        .collect();
+    (named[0].to_owned(), named[1].to_owned())
+}
+
+fn setup() -> (
+    tempfile::TempDir,
+    setu_cert::VerifyingKey,
+    setu_build::CompileReport,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let kf = tmp.path().join("key");
+    generate(&kf).unwrap();
+    let key = read_signing_key(&kf).unwrap();
+    let r = run(&key, &tmp.path().join("o"), "t");
+    let vk = read_verifying_key(&setu_build::keys::pub_path(&kf)).unwrap();
+    (tmp, vk, r)
+}
+
+/// B1: names.tsv steers which entity a query starts from. Swapping two
+/// names (keys and IRIs untouched) must fail closed.
+#[test]
+fn swapped_names_are_rejected() {
+    let (tmp, vk, r) = setup();
+    let out = tmp.path().join("o");
+    let (a, b) = first_names(&out);
+    let p = out.join("names.tsv");
+    let text = std::fs::read_to_string(&p).unwrap();
+    let swapped = text
+        .replace(&a, "\u{1}")
+        .replace(&b, &a)
+        .replace('\u{1}', &b);
+    assert_ne!(swapped, text);
+    std::fs::write(&p, &swapped).unwrap();
+    // The parse alone accepts it (keys and IRIs still agree) ...
+    NodeStore::read(&out).unwrap();
+    // ... but the signed manifest does not.
+    let Err(e) = open_segment(&r.segment_dir, &[vk], None) else {
+        panic!("swapped names accepted")
+    };
+    assert!(e.to_string().contains("names.tsv"), "{e}");
+}
+
+/// B1: a names line whose IRI does not hash to its key is rejected even
+/// before the manifest check; dict.bin edits break the manifest binding.
+#[test]
+fn iri_swaps_and_dict_edits_are_rejected() {
+    let (tmp, vk, r) = setup();
+    let out = tmp.path().join("o");
+    let p = out.join("names.tsv");
+    let text = std::fs::read_to_string(&p).unwrap();
+    let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
+    let mut edited: Vec<String> = Vec::new();
+    for (i, f) in lines.iter().enumerate() {
+        let iri = match i {
+            0 => lines[1][1],
+            1 => lines[0][1],
+            _ => f[1],
+        };
+        edited.push(format!("{}\t{}\t{}\t{}\n", f[0], iri, f[2], f[3]));
+    }
+    std::fs::write(&p, edited.concat()).unwrap();
+    let e = NodeStore::read(&out).unwrap_err();
+    assert!(e.to_string().contains("key does not match IRI"), "{e}");
+    assert!(open_segment(&r.segment_dir, &[vk], None).is_err());
+    std::fs::write(&p, &text).unwrap();
+    open_segment(&r.segment_dir, &[vk], None).unwrap();
+    // Appending a valid-looking entity to both files.
+    let d = out.join("dict.bin");
+    let dict = std::fs::read(&d).unwrap();
+    let iri = format!("{}zz", lines[0][1]);
+    let k = entity_key(&iri);
+    if dict.as_chunks::<16>().0.last().is_some_and(|l| *l < k) {
+        std::fs::write(&d, [dict.clone(), k.to_vec()].concat()).unwrap();
+        std::fs::write(
+            &p,
+            format!("{text}{}\t{iri}\tX\t\n", setu_cert::hash::hex(&k)),
+        )
+        .unwrap();
+        NodeStore::read(&out).unwrap();
+        assert!(open_segment(&r.segment_dir, &[vk], None).is_err());
+        std::fs::write(&d, &dict).unwrap();
+        std::fs::write(&p, &text).unwrap();
+    }
+    // Missing sidecar.
+    std::fs::remove_file(&d).unwrap();
+    assert!(open_segment(&r.segment_dir, &[vk], None).is_err());
+}
+
+/// B2: a copy of the pack with two predicate ids swapped and a fresh
+/// `pack.lock` has a different `pack_hash` and is refused.
+#[test]
+fn relocked_pack_with_swapped_ids_is_rejected() {
+    let (tmp, vk, r) = setup();
+    let copy = tmp.path().join("pack");
+    copy_dir(&pack_dir(), &copy);
+    swap_two_predicate_ids(&copy.join("ids.lock"));
+    setu_ontology::write_lock(&copy).unwrap();
+    let forged = setu_ontology::Pack::load(&copy).unwrap();
+    let orig = setu_ontology::Pack::load(&pack_dir()).unwrap();
+    assert_ne!(forged.pack_hash, orig.pack_hash);
+    let Err(e) = open_segment(&r.segment_dir, &[vk], Some(&forged)) else {
+        panic!("re-locked pack accepted")
+    };
+    assert!(e.to_string().contains("not the pack"), "{e}");
+    let (seg, _) = open_segment(&r.segment_dir, &[vk], None).unwrap();
+    assert!(check_pack(seg.manifest(), &forged).is_err());
+    check_pack(seg.manifest(), &orig).unwrap();
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let p = e.unwrap().path();
+        let t = to.join(p.file_name().unwrap());
+        if p.is_dir() {
+            copy_dir(&p, &t);
+        } else {
+            std::fs::copy(&p, &t).unwrap();
+        }
+    }
+}
+
+/// Swaps the ids of the first two predicates in an ids.lock file.
+fn swap_two_predicate_ids(lock: &Path) {
+    let pack = setu_ontology::Pack::load(lock.parent().unwrap()).unwrap();
+    let mut preds: Vec<(&String, &u32)> = pack.ids.predicates.iter().collect();
+    preds.sort_by_key(|p| *p.1);
+    let ((a, ia), (b, ib)) = (preds[0], preds[1]);
+    let text = std::fs::read_to_string(lock).unwrap();
+    let mut out = String::new();
+    let mut hits = 0;
+    for line in text.lines() {
+        let t = line.trim_start();
+        let swapped = [(a, ia, ib), (b, ib, ia)]
+            .into_iter()
+            .find_map(|(n, from, to)| {
+                let rest = t.strip_prefix(n.as_str())?;
+                let rest = rest.trim_start_matches(['"', ' ']);
+                let rest = rest.strip_prefix(['=', ':'])?.trim();
+                (rest == from.to_string()).then(|| line.replace(&from.to_string(), &to.to_string()))
+            });
+        if let Some(l) = swapped {
+            hits += 1;
+            out.push_str(&l);
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    assert_eq!(hits, 2, "ids.lock layout not understood:\n{text}");
+    std::fs::write(lock, out).unwrap();
+}
+
+/// M1: no trust anchor is written beside the data, a non-empty output is
+/// refused without force, and force replaces it as a whole.
+#[test]
+fn output_directory_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let kf = tmp.path().join("key");
+    generate(&kf).unwrap();
+    let key = read_signing_key(&kf).unwrap();
+    let out = tmp.path().join("o");
+    let r1 = run(&key, &out, "t");
+    assert!(!out.join("trusted.pub").exists());
+    let before = files_of(&out);
+    let k2 = SigningKey::from_bytes(&[7; 32]);
+    let e = try_run(&k2, &out, "t", false).unwrap_err();
+    assert!(e.to_string().contains("--force"), "{e}");
+    assert_eq!(files_of(&out), before, "refused compile changed nothing");
+    // An empty existing directory is fine.
+    let empty = tmp.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    run(&key, &empty, "t");
+    // Force replaces the whole directory.
+    std::fs::write(out.join("stray"), b"x").unwrap();
+    let r2 = try_run(&k2, &out, "t", true).unwrap();
+    assert!(!out.join("stray").exists());
+    assert_eq!(
+        r1.segment_id, r2.segment_id,
+        "signatures are not in segment_id"
+    );
+    let vk1 = read_verifying_key(&setu_build::keys::pub_path(&kf)).unwrap();
+    assert!(open_segment(&r2.segment_dir, &[vk1], None).is_err());
+    open_segment(&r2.segment_dir, &[k2.verifying_key()], None).unwrap();
+    let leftovers: Vec<_> = std::fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with('.'))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
 }

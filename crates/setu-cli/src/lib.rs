@@ -47,13 +47,21 @@ enum Command {
         /// Publication day for the document table, YYYY-MM-DD.
         #[arg(long, default_value = "1970-01-01")]
         pub_day: String,
+        /// Replace a non-empty output directory (atomically).
+        #[arg(long)]
+        force: bool,
     },
     /// Validate a segment and print its summary.
     Inspect {
         segment: PathBuf,
-        /// Trusted public key file (default: trusted.pub beside the segment).
+        /// Trusted public key file (required; never read from the segment's
+        /// directory).
         #[arg(long)]
-        trusted: Option<PathBuf>,
+        trusted: PathBuf,
+        /// Pack directory: if given, fail unless it is the pack the segment
+        /// was built from.
+        #[arg(long)]
+        pack: Option<PathBuf>,
     },
     /// Point-in-time transitive query from one entity.
     Query {
@@ -72,8 +80,9 @@ enum Command {
         at: String,
         #[arg(long, default_value_t = 10)]
         depth: u32,
+        /// Trusted public key file (required).
         #[arg(long)]
-        trusted: Option<PathBuf>,
+        trusted: PathBuf,
     },
 }
 
@@ -108,8 +117,13 @@ where
             raw,
             import_time,
             pub_day,
-        }) => cmd::compile(&pack, &input, &out, &key, raw, import_time, &pub_day),
-        Some(Command::Inspect { segment, trusted }) => cmd::inspect(&segment, trusted),
+            force,
+        }) => cmd::compile(&pack, &input, &out, &key, raw, import_time, &pub_day, force),
+        Some(Command::Inspect {
+            segment,
+            trusted,
+            pack,
+        }) => cmd::inspect(&segment, &trusted, pack),
         Some(Command::Query {
             segment,
             pack,
@@ -118,7 +132,7 @@ where
             at,
             depth,
             trusted,
-        }) => cmd::query(&segment, &pack, &from, &pred, &at, depth, trusted),
+        }) => cmd::query(&segment, &pack, &from, &pred, &at, depth, &trusted),
         other => return run_pack(other),
     };
     match result {

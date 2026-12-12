@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use setu_build::keys::{generate, read_signing_key, read_verifying_key};
-use setu_build::nodes::TRUSTED_FILE;
 use setu_build::{CompileOptions, NodeStore, open_segment};
 use setu_cert::VerifyingKey;
 use setu_cert::hash::hex;
@@ -22,7 +21,7 @@ pub fn keygen(out: &Path) -> Res {
     Ok(())
 }
 
-#[allow(clippy::needless_pass_by_value)]
+#[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
 pub fn compile(
     pack: &Path,
     input: &Path,
@@ -31,6 +30,7 @@ pub fn compile(
     raw: Option<PathBuf>,
     import_time: Option<String>,
     pub_day: &str,
+    force: bool,
 ) -> Res {
     let pack = Pack::load(pack)?;
     let key = read_signing_key(key)?;
@@ -48,6 +48,7 @@ pub fn compile(
             input_dir: input,
             out_dir: out,
             raw_dir: &raw,
+            force,
             key: &key,
             import_time: &import_time,
             pub_day: parse_iso(pub_day)?,
@@ -73,27 +74,28 @@ pub fn compile(
     Ok(())
 }
 
-fn trusted_keys(
-    segment: &Path,
-    trusted: Option<PathBuf>,
-) -> Result<Vec<VerifyingKey>, Box<dyn std::error::Error>> {
-    let path = match trusted {
-        Some(p) => p,
-        None => segment
-            .canonicalize()?
-            .parent()
-            .ok_or("segment has no parent directory")?
-            .join(TRUSTED_FILE),
-    };
-    Ok(vec![read_verifying_key(&path)?])
+/// The trust anchor is always explicit (C.8): a key shipped beside the data
+/// it vouches for is not a trust decision.
+fn trusted_keys(trusted: &Path) -> Result<Vec<VerifyingKey>, Box<dyn std::error::Error>> {
+    Ok(vec![read_verifying_key(trusted)?])
 }
 
-pub fn inspect(segment: &Path, trusted: Option<PathBuf>) -> Res {
-    let keys = trusted_keys(segment, trusted)?;
-    let (seg, store) = open_segment(segment, &keys)?;
+pub fn inspect(segment: &Path, trusted: &Path, pack: Option<PathBuf>) -> Res {
+    let keys = trusted_keys(trusted)?;
+    let pack = pack.map(|p| Pack::load(&p)).transpose()?;
+    let (seg, store) = open_segment(segment, &keys, pack.as_ref())?;
     let m = seg.manifest();
     println!("segment_id {}", hex(&seg.segment_id()));
-    println!("verified signature, headers, invariants, merkle root");
+    println!("verified signature, headers, invariants, merkle root, node sidecars");
+    if let Some(p) = &pack {
+        println!(
+            "verified pack {} {} {}",
+            p.manifest.name, p.manifest.version, p.pack_hash
+        );
+    }
+    for p in &m.packs {
+        println!("pack {} {} {}", p.name, p.version, hex(&p.pack_hash));
+    }
     println!("merkle_root {}", hex(&m.merkle_root));
     println!("rows {} groups {}", m.row_count, m.group_count);
     println!(
@@ -132,9 +134,14 @@ pub fn query(
     pred: &str,
     at: &str,
     depth: u32,
-    trusted: Option<PathBuf>,
+    trusted: &Path,
 ) -> Res {
     let pack = Pack::load(pack)?;
+    let day = parse_iso(at)?;
+    let keys = trusted_keys(trusted)?;
+    // Predicate ids are only meaningful under the pack the segment was
+    // built from: open_segment fails unless its pack_hash is in the manifest.
+    let (seg, store) = open_segment(segment, &keys, Some(&pack))?;
     let pred_id = pack
         .ids
         .predicates
@@ -142,9 +149,6 @@ pub fn query(
         .copied()
         .ok_or_else(|| format!("pack has no predicate `{pred}`"))?;
     let pred_id = u16::try_from(pred_id)?;
-    let day = parse_iso(at)?;
-    let keys = trusted_keys(segment, trusted)?;
-    let (seg, store) = open_segment(segment, &keys)?;
     let start = store.resolve(from, &pack.manifest.iri_namespace)?;
     let chains = closure(&seg, start, pred_id, day, depth);
     println!(

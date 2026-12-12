@@ -37,6 +37,40 @@ pub struct FileEntry {
     pub payload_hash: [u8; 32],
 }
 
+/// One entry of `packs` (H.3): a pack the segment was built from.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackRef {
+    /// Pack name.
+    pub name: String,
+    /// Pack semantic version.
+    pub version: String,
+    /// `pack_hash` (H.3).
+    pub pack_hash: [u8; 32],
+}
+
+/// One entry of `sidecars`: a file outside the segment directory that a
+/// reader needs to interpret the rows (node dictionary, node names), bound
+/// to the signed manifest by length and BLAKE3 of its whole content.
+///
+/// Extension to C.2 for the time before generation manifests exist (B.4
+/// places the node dictionary and node table in the generation, named by
+/// hash). Readers MUST check every listed sidecar before using it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SidecarEntry {
+    /// File name, resolved in the directory that contains the segment.
+    pub name: String,
+    /// Whole file length in bytes.
+    pub len: u64,
+    /// BLAKE3 of the whole file.
+    pub hash: [u8; 32],
+}
+
+/// True for a plain file name: non-empty, no path separator, not `.`/`..`.
+#[must_use]
+pub fn is_plain_name(n: &str) -> bool {
+    !n.is_empty() && !n.contains(['/', '\\', '\0']) && n != "." && n != ".."
+}
+
 /// The decoded manifest. Field meanings follow C.2.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
@@ -70,6 +104,10 @@ pub struct Manifest {
     pub stats_pred: Vec<(u16, u64)>,
     /// Rows per method, ascending by method.
     pub stats_method: Vec<(u8, u64)>,
+    /// Packs the segment was built from (H.3), sorted, unique.
+    pub packs: Vec<PackRef>,
+    /// Sidecar files bound to this segment, sorted by name, unique.
+    pub sidecars: Vec<SidecarEntry>,
 }
 
 fn b32(b: &[u8; 32]) -> Value {
@@ -136,6 +174,24 @@ impl Manifest {
                                 b32(&f.payload_hash),
                             ])
                         })
+                        .collect(),
+                ),
+            ),
+            (
+                t("packs"),
+                Value::Array(
+                    self.packs
+                        .iter()
+                        .map(|p| Value::Array(vec![t(&p.name), t(&p.version), b32(&p.pack_hash)]))
+                        .collect(),
+                ),
+            ),
+            (
+                t("sidecars"),
+                Value::Array(
+                    self.sidecars
+                        .iter()
+                        .map(|f| Value::Array(vec![t(&f.name), u(f.len), b32(&f.hash)]))
                         .collect(),
                 ),
             ),
@@ -214,6 +270,34 @@ impl Manifest {
                 payload_hash: h32(h)?,
             });
         }
+        let mut packs = Vec::new();
+        for p in arr(get("packs")?)? {
+            let pa = arr(&p)?;
+            let [n, v, h] = pa.as_slice() else {
+                return Err(bad("pack entry must have three fields"));
+            };
+            packs.push(PackRef {
+                name: text(n)?,
+                version: text(v)?,
+                pack_hash: h32(h)?,
+            });
+        }
+        let mut sidecars = Vec::new();
+        for f in arr(get("sidecars")?)? {
+            let fa = arr(&f)?;
+            let [n, l, h] = fa.as_slice() else {
+                return Err(bad("sidecar entry must have three fields"));
+            };
+            let name = text(n)?;
+            if !is_plain_name(&name) {
+                return Err(bad("bad sidecar name"));
+            }
+            sidecars.push(SidecarEntry {
+                name,
+                len: uint(l)?,
+                hash: h32(h)?,
+            });
+        }
         let stats = get("stats")?;
         let counts = |k: &'static str| -> Result<Vec<(u64, u64)>, SegmentError> {
             stats
@@ -272,6 +356,8 @@ impl Manifest {
                 .into_iter()
                 .map(|(k, v)| Ok((u8v(k)?, v)))
                 .collect::<Result<_, SegmentError>>()?,
+            packs,
+            sidecars,
         };
         // Exact key set and canonical form: re-encoding must reproduce the input.
         if m.to_cbor() != bytes {
@@ -282,6 +368,8 @@ impl Manifest {
             || !m.methods.windows(2).all(|p| p[0] < p[1])
             || !m.files.windows(2).all(|p| p[0].kind < p[1].kind)
             || !m.parents.windows(2).all(|p| p[0] < p[1])
+            || !m.packs.windows(2).all(|p| p[0] < p[1])
+            || !m.sidecars.windows(2).all(|p| p[0].name < p[1].name)
         {
             return Err(bad("lists not strictly sorted"));
         }

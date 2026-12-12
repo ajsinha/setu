@@ -1,0 +1,171 @@
+{
+  "date": "2026-12-12",
+  "commit": "a97b012647",
+  "tree_dirty": true,
+  "profile": "release",
+  "toolchain": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "machine": {
+    "cpu": "AMD Ryzen AI 9 HX 370 w/ Radeon 890M",
+    "cores": 24,
+    "mem_kib": 64048864,
+    "os": "Linux-7.2.15-76070215-generic-x86_64-with-glibc2.43"
+  },
+  "synthetic_1m": {
+    "rows": 1000000,
+    "total_bytes": 40471655,
+    "bytes_per_edge": 40.47,
+    "build_ms": 2016.7,
+    "open_validate_ms": 951.4,
+    "files": {
+      "docs.tab": {
+        "bytes": 960064,
+        "bytes_per_edge": 0.96
+      },
+      "edge.closed": {
+        "bytes": 930976,
+        "bytes_per_edge": 0.93
+      },
+      "edge.meta": {
+        "bytes": 1000064,
+        "bytes_per_edge": 1.0
+      },
+      "edge.time": {
+        "bytes": 2000064,
+        "bytes_per_edge": 2.0
+      },
+      "edge.timex": {
+        "bytes": 64,
+        "bytes_per_edge": 0.0
+      },
+      "fwd.adj": {
+        "bytes": 4000064,
+        "bytes_per_edge": 4.0
+      },
+      "fwd.indptr": {
+        "bytes": 800024,
+        "bytes_per_edge": 0.8
+      },
+      "fwd.pred": {
+        "bytes": 7077872,
+        "bytes_per_edge": 7.08
+      },
+      "fwd.predptr": {
+        "bytes": 800024,
+        "bytes_per_edge": 0.8
+      },
+      "fwd.rows": {
+        "bytes": 400040,
+        "bytes_per_edge": 0.4
+      },
+      "lit.tab": {
+        "bytes": 72,
+        "bytes_per_edge": 0.0
+      },
+      "manifest.core.cbor": {
+        "bytes": 1651,
+        "bytes_per_edge": 0.0
+      },
+      "manifest.sig": {
+        "bytes": 100,
+        "bytes_per_edge": 0.0
+      },
+      "merkle.nodes": {
+        "bytes": 4000288,
+        "bytes_per_edge": 4.0
+      },
+      "merkle.pos": {
+        "bytes": 2500064,
+        "bytes_per_edge": 2.5
+      },
+      "meta.tab": {
+        "bytes": 160,
+        "bytes_per_edge": 0.0
+      },
+      "prov.dat": {
+        "bytes": 16000064,
+        "bytes_per_edge": 16.0
+      }
+    },
+    "note": "synthetic: 100k entities, 40 predicates, 10k docs, seed 42"
+  },
+  "pack_fixtures": {
+    "nic": {
+      "rows": 14,
+      "entities": 9,
+      "total_bytes": 3435,
+      "bytes_per_edge": 245.4,
+      "build_ms": 0,
+      "open_validate_ms_incl_process_start": 4.26,
+      "files": {
+        "docs.tab": {
+          "bytes": 160,
+          "bytes_per_edge": 11.43
+        },
+        "edge.closed": {
+          "bytes": 92,
+          "bytes_per_edge": 6.57
+        },
+        "edge.meta": {
+          "bytes": 80,
+          "bytes_per_edge": 5.71
+        },
+        "edge.time": {
+          "bytes": 92,
+          "bytes_per_edge": 6.57
+        },
+        "edge.timex": {
+          "bytes": 64,
+          "bytes_per_edge": 4.57
+        },
+        "fwd.adj": {
+          "bytes": 120,
+          "bytes_per_edge": 8.57
+        },
+        "fwd.indptr": {
+          "bytes": 136,
+          "bytes_per_edge": 9.71
+        },
+        "fwd.pred": {
+          "bytes": 144,
+          "bytes_per_edge": 10.29
+        },
+        "fwd.predptr": {
+          "bytes": 136,
+          "bytes_per_edge": 9.71
+        },
+        "fwd.rows": {
+          "bytes": 96,
+          "bytes_per_edge": 6.86
+        },
+        "lit.tab": {
+          "bytes": 72,
+          "bytes_per_edge": 5.14
+        },
+        "manifest.core.cbor": {
+          "bytes": 1615,
+          "bytes_per_edge": 115.36
+        },
+        "manifest.sig": {
+          "bytes": 100,
+          "bytes_per_edge": 7.14
+        },
+        "merkle.nodes": {
+          "bytes": 96,
+          "bytes_per_edge": 6.86
+        },
+        "merkle.pos": {
+          "bytes": 72,
+          "bytes_per_edge": 5.14
+        },
+        "meta.tab": {
+          "bytes": 72,
+          "bytes_per_edge": 5.14
+        },
+        "prov.dat": {
+          "bytes": 288,
+          "bytes_per_edge": 20.57
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,5 @@
 //! Format v1.0 writer/reader tests.
-#![allow(clippy::items_after_statements)]
+#![allow(clippy::items_after_statements, clippy::many_single_char_names)]
 
 mod common;
 
@@ -389,6 +389,66 @@ fn literal_and_qualifier_values_survive() {
     );
     assert!(rows.iter().any(|r| !r.qual.is_empty()));
     assert!(rows.iter().any(|r| r.born_gen != rows[0].born_gen));
+}
+
+/// C.2 / H.3: `build_id` covers every supplied input document (not only
+/// those rows reference), the compiler version and the pack list; packs
+/// and sidecars are recorded in the signed manifest.
+#[test]
+fn build_id_covers_all_inputs_and_manifest_carries_packs() {
+    use setu_segment::{PackRef, SidecarEntry};
+    let f = rich_fixture(80, 13);
+    let k = [signing_key()];
+    let base = build_fixture(&f);
+    // An extra, unreferenced document changes build_id but not docs.tab.
+    let mut docs = f.docs.clone();
+    let mut extra = docs[0].clone();
+    extra.doc_hash = [0xAB; 32];
+    docs.push(extra);
+    let more = build(&f.rows, &docs, &inputs(), &f.dict, &BLIND, &k).unwrap();
+    assert_ne!(more.build_id, base.build_id);
+    // Compiler identity is a build input.
+    let mut i2 = inputs();
+    i2.compiler_version = "test-1".into();
+    let c = build(&f.rows, &f.docs, &i2, &f.dict, &BLIND, &k).unwrap();
+    assert_ne!(c.build_id, base.build_id);
+    assert_ne!(c.segment_id, base.segment_id);
+    // Packs are in build_id and the manifest, sorted.
+    let pk = |n: &str, h: u8| PackRef {
+        name: n.into(),
+        version: "1.0.0".into(),
+        pack_hash: [h; 32],
+    };
+    let mut i3 = inputs();
+    i3.packs = vec![pk("b", 2), pk("a", 1)];
+    i3.sidecars = vec![SidecarEntry {
+        name: "dict.bin".into(),
+        len: 16,
+        hash: [5; 32],
+    }];
+    let p = build(&f.rows, &f.docs, &i3, &f.dict, &BLIND, &k).unwrap();
+    assert_ne!(p.build_id, base.build_id);
+    let dir = p.write_to(&scratch("packs")).unwrap();
+    let seg = open(&dir, &f).unwrap();
+    assert_eq!(seg.manifest().packs, vec![pk("a", 1), pk("b", 2)]);
+    assert_eq!(seg.manifest().sidecars.len(), 1);
+    // Sidecars are in the manifest, so also in build_id: equal build_id
+    // must imply equal segment_id.
+    let mut i4 = i3.clone();
+    i4.sidecars[0].hash = [6; 32];
+    let q = build(&f.rows, &f.docs, &i4, &f.dict, &BLIND, &k).unwrap();
+    assert_ne!(q.build_id, p.build_id);
+    assert_ne!(q.segment_id, p.segment_id);
+    // Malformed inputs are refused.
+    let mut bad = i3.clone();
+    bad.packs.push(pk("a", 1));
+    assert_eq!(
+        build(&f.rows, &f.docs, &bad, &f.dict, &BLIND, &k),
+        Err(BuildError::Input("duplicate pack entry"))
+    );
+    let mut bad = i3.clone();
+    bad.sidecars[0].name = "../x".into();
+    assert!(build(&f.rows, &f.docs, &bad, &f.dict, &BLIND, &k).is_err());
 }
 
 /// Bytes per edge on a 1M-row synthetic run. Run with

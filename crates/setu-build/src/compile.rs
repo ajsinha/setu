@@ -4,18 +4,29 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use setu_cert::SigningKey;
-use setu_cert::hash::{blake3, derive_key, hex, parse_hex32, trunc16};
+use setu_cert::hash::{blake3, derive_key, parse_hex32, trunc16};
 use setu_ingest::exec::{EdgeRecord, Object, Records};
 use setu_ingest::{RawStore, execute, find_source_file};
 use setu_ontology::Pack;
 use setu_segment::{BuildInputs, DocInfo, Dst, NodeRef, Row, TypedValue, VecNodeKeys, build};
 
 use crate::error::BuildError;
-use crate::nodes::{DICT_FILE, NAMES_FILE, NodeInfo, NodeStore, TRUSTED_FILE};
+use crate::nodes::{DICT_FILE, NAMES_FILE, NodeInfo, NodeStore, pack_refs};
 
 /// Blind key for this milestone: no entitlements exist yet, so a fixed zero
 /// key is used by writer and reader alike.
 pub const BLIND_KEY: [u8; 32] = [0u8; 32];
+
+/// Compiler identity recorded as `compiler_version` and in `build_id`
+/// (C.2): the crate version plus a BLAKE3 over the sources of every crate
+/// that decides segment bytes, the lock file and the rustc version
+/// (computed by `build.rs`).
+pub const COMPILER_VERSION: &str = concat!(
+    "setu-build ",
+    env!("CARGO_PKG_VERSION"),
+    " src:",
+    env!("SETU_COMPILER_SOURCE_HASH")
+);
 
 /// Stable key of an entity IRI: first 16 bytes of derive-key(`setu.v1.entity`, IRI).
 #[must_use]
@@ -27,10 +38,13 @@ pub fn entity_key(iri: &str) -> [u8; 16] {
 pub struct CompileOptions<'a> {
     /// Directory with the input files named by the pack's sources.
     pub input_dir: &'a Path,
-    /// Output directory (segment directory, dictionary, names).
+    /// Output directory (segment directory, dictionary, names). Must be
+    /// absent or empty unless `force` is set.
     pub out_dir: &'a Path,
-    /// Raw store directory.
+    /// Raw store directory. A path inside `out_dir` is staged with it.
     pub raw_dir: &'a Path,
+    /// Replace a non-empty `out_dir` (atomically, by rename).
+    pub force: bool,
     /// Signing key.
     pub key: &'a SigningKey,
     /// Import time written to raw-store sidecars only (never to a segment).
@@ -88,9 +102,111 @@ fn lookup(map: &BTreeMap<String, u32>, kind: &str, name: &str) -> Result<u32, Bu
 /// # Errors
 /// [`BuildError`] naming the first failure; nothing partial is left at the
 /// final segment path.
-#[allow(clippy::too_many_lines)]
 pub fn compile(pack: &Pack, opts: &CompileOptions<'_>) -> Result<CompileReport, BuildError> {
-    let raw = RawStore::open(opts.raw_dir)?;
+    let stage = Staging::new(opts.out_dir, opts.force)?;
+    let raw_dir = match opts.raw_dir.strip_prefix(opts.out_dir) {
+        Ok(rel) => stage.dir.join(rel),
+        Err(_) => opts.raw_dir.to_path_buf(),
+    };
+    let r = compile_into(pack, opts, &raw_dir, &stage.dir);
+    match r {
+        Ok(mut rep) => {
+            stage.install()?;
+            rep.segment_dir = opts.out_dir.join(&rep.segment_id);
+            Ok(rep)
+        }
+        Err(e) => {
+            stage.discard();
+            Err(e)
+        }
+    }
+}
+
+/// A sibling directory that the compile writes into, then renames over the
+/// output directory.
+struct Staging {
+    out: PathBuf,
+    dir: PathBuf,
+}
+
+fn is_empty_dir(p: &Path) -> Result<bool, BuildError> {
+    let mut rd = std::fs::read_dir(p).map_err(|e| BuildError::io(p, &e))?;
+    Ok(rd.next().is_none())
+}
+
+fn sibling(out: &Path, tag: &str) -> Result<PathBuf, BuildError> {
+    let name = out
+        .file_name()
+        .ok_or_else(|| other(format!("{}: output path has no file name", out.display())))?;
+    let parent = out.parent().filter(|p| !p.as_os_str().is_empty());
+    let mut n = std::ffi::OsString::from(".");
+    n.push(name);
+    n.push(format!(".{tag}-{}", std::process::id()));
+    Ok(parent.map_or_else(|| PathBuf::from(&n), |p| p.join(&n)))
+}
+
+impl Staging {
+    fn new(out: &Path, force: bool) -> Result<Self, BuildError> {
+        if out.exists() {
+            if !out.is_dir() {
+                return Err(other(format!("{}: not a directory", out.display())));
+            }
+            if !force && !is_empty_dir(out)? {
+                return Err(other(format!(
+                    "{}: output directory is not empty; pass --force to replace it",
+                    out.display()
+                )));
+            }
+        }
+        let dir = sibling(out, "staging")?;
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| BuildError::io(&dir, &e))?;
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| BuildError::io(&dir, &e))?;
+        Ok(Staging {
+            out: out.to_path_buf(),
+            dir,
+        })
+    }
+
+    fn discard(&self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+
+    /// Moves the old output aside, renames the staging directory into
+    /// place, then deletes the old output. Readers see either the old or the
+    /// new directory, never a mix.
+    fn install(&self) -> Result<(), BuildError> {
+        let old = sibling(&self.out, "old")?;
+        let had_old = self.out.exists();
+        if had_old {
+            if old.exists() {
+                std::fs::remove_dir_all(&old).map_err(|e| BuildError::io(&old, &e))?;
+            }
+            std::fs::rename(&self.out, &old).map_err(|e| BuildError::io(&self.out, &e))?;
+        }
+        if let Err(e) = std::fs::rename(&self.dir, &self.out) {
+            if had_old {
+                let _ = std::fs::rename(&old, &self.out);
+            }
+            self.discard();
+            return Err(BuildError::io(&self.out, &e));
+        }
+        if had_old {
+            std::fs::remove_dir_all(&old).map_err(|e| BuildError::io(&old, &e))?;
+        }
+        Ok(())
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn compile_into(
+    pack: &Pack,
+    opts: &CompileOptions<'_>,
+    raw_dir: &Path,
+    out_dir: &Path,
+) -> Result<CompileReport, BuildError> {
+    let raw = RawStore::open(raw_dir)?;
     let mut sources: Vec<&_> = pack.sources.iter().collect();
     sources.sort_by(|a, b| a.source_id.cmp(&b.source_id));
 
@@ -188,9 +304,11 @@ pub fn compile(pack: &Pack, opts: &CompileOptions<'_>) -> Result<CompileReport, 
     let inputs = BuildInputs {
         id_epoch: 1,
         ontology_ir_hash: pack_hash,
-        compiler_version: format!("setu-build {}", env!("CARGO_PKG_VERSION")),
+        compiler_version: COMPILER_VERSION.to_owned(),
         config_hash: derive_key("setu.v1.config", &[&pack_hash, &opts.pub_day.to_le_bytes()]),
         target_gen: 1,
+        packs: pack_refs(pack)?,
+        sidecars: store.sidecar_entries(),
         ..BuildInputs::default()
     };
     let built = build(
@@ -202,24 +320,14 @@ pub fn compile(pack: &Pack, opts: &CompileOptions<'_>) -> Result<CompileReport, 
         std::slice::from_ref(opts.key),
     )?;
 
-    std::fs::create_dir_all(opts.out_dir).map_err(|e| BuildError::io(opts.out_dir, &e))?;
-    let segment_dir = match built.write_to(opts.out_dir) {
-        Ok(p) => p,
-        // Content-addressed: an existing directory of this name is identical.
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            opts.out_dir.join(built.dir_name())
-        }
-        Err(e) => return Err(BuildError::io(opts.out_dir, &e)),
-    };
+    let segment_dir = built
+        .write_to(out_dir)
+        .map_err(|e| BuildError::io(out_dir, &e))?;
     for (name, bytes) in [
         (DICT_FILE, store.dict_bytes()),
         (NAMES_FILE, store.names_text().into_bytes()),
-        (
-            TRUSTED_FILE,
-            format!("{}\n", hex(opts.key.verifying_key().as_bytes())).into_bytes(),
-        ),
     ] {
-        let p = opts.out_dir.join(name);
+        let p = out_dir.join(name);
         std::fs::write(&p, bytes).map_err(|e| BuildError::io(&p, &e))?;
     }
     Ok(CompileReport {

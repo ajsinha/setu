@@ -11,4 +11,4 @@ pub mod nodes;
 
 pub use compile::{CompileOptions, CompileReport, compile, entity_key};
 pub use error::BuildError;
-pub use nodes::{NodeStore, open_segment};
+pub use nodes::{NodeStore, check_pack, open_segment, pack_refs};

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Fail if any file under crates/ contains a forbidden domain word (whole-word, case-insensitive).
+# Core genericity guard (H.1.4). The forbidden vocabulary is DERIVED from every
+# pack under packs/ (ids.lock, ontology, sources/*.toml, pack.toml) plus
+# tools/core_forbidden_words.txt, minus tools/core_allowed_words.txt.
+# Matching is case-insensitive substring matching with `_`/`-`/`.` ignored, so
+# `BankHoldingCompany`, `bank_holding_company` and `nic_attributes` all hit.
+# Usage: check_core_generic.sh [DIR...]   (default: crates/)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if grep -rniwF -f tools/core_forbidden_words.txt crates/ --exclude-dir=target; then
-  echo "check_core_generic: forbidden domain words found in crates/" >&2
-  exit 1
-fi
-echo "check_core_generic: ok"
+exec python3 -I tools/check_core_generic.py "$@"

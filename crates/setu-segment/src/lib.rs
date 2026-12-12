@@ -30,7 +30,7 @@ pub mod types;
 pub mod writer;
 
 pub use error::{BuildError, ErrorCode, SegmentError};
-pub use manifest::{Manifest, StageA};
+pub use manifest::{Manifest, PackRef, SidecarEntry, StageA};
 pub use reader::{Meta, OpenOptions, Segment};
 pub use types::{
     DocInfo, Dst, NodeKeys, NodeKind, NodeRef, Row, TypedValue, VecNodeKeys, dict_digest,

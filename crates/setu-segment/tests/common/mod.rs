@@ -1,6 +1,8 @@
 //! Shared test fixtures: deterministic synthetic rows, dictionary, keys.
 #![allow(dead_code)]
 
+pub mod forge;
+
 use setu_cert::SigningKey;
 use setu_segment::{
     BuildInputs, BuiltSegment, DocInfo, Dst, NodeRef, OpenOptions, Row, Segment, SegmentError,

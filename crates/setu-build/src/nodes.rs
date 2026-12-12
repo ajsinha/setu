@@ -1,20 +1,25 @@
 //! The node store: the dictionary and display names that live beside a
-//! segment, not inside it.
+//! segment, not inside it (B.4 places them outside the segment).
 //!
-//! The segment (lean v1.0) carries entity keys only through the dictionary
-//! prefix digest, and no names at all. Opening a segment needs the
-//! dictionary, so it is written next to the segment directory:
+//! Both files sit in the directory that contains the segment directory and
+//! are bound to the segment by length and BLAKE3 in the signed manifest's
+//! `sidecars` list. [`open_segment`] refuses any mismatch.
 //!
 //! - `dict.bin`: entity keys, 16 bytes each, strictly ascending; the entity
 //!   index is the position.
-//! - `names.tsv`: `key_hex <TAB> iri <TAB> name <TAB> classes` per entity.
-//! - `trusted.pub`: the dev public key that signed the segment.
+//! - `names.tsv`: `key_hex <TAB> iri <TAB> name <TAB> classes` per entity;
+//!   every key must equal the entity key of its IRI.
+//!
+//! No trust anchor is ever written here: the caller supplies trusted keys.
 
 use std::path::Path;
 
 use setu_cert::VerifyingKey;
-use setu_cert::hash::hex;
-use setu_segment::{NodeKeys, NodeRef, OpenOptions, Segment, VecNodeKeys};
+use setu_cert::hash::{blake3, hex, parse_hex32};
+use setu_ontology::Pack;
+use setu_segment::{
+    Manifest, NodeKeys, NodeRef, OpenOptions, PackRef, Segment, SidecarEntry, VecNodeKeys,
+};
 
 use crate::compile::{BLIND_KEY, entity_key};
 use crate::error::BuildError;
@@ -23,8 +28,6 @@ use crate::error::BuildError;
 pub const DICT_FILE: &str = "dict.bin";
 /// Names file.
 pub const NAMES_FILE: &str = "names.tsv";
-/// Trusted public key file.
-pub const TRUSTED_FILE: &str = "trusted.pub";
 
 /// One entity's display data.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,44 +91,56 @@ impl NodeStore {
         s
     }
 
-    /// Reads the sidecars from `dir`.
+    /// The manifest `sidecars` entries for this store's two files.
+    #[must_use]
+    pub fn sidecar_entries(&self) -> Vec<SidecarEntry> {
+        let entry = |name: &str, b: &[u8]| SidecarEntry {
+            name: name.to_owned(),
+            len: b.len() as u64,
+            hash: blake3(b),
+        };
+        vec![
+            entry(DICT_FILE, &self.dict_bytes()),
+            entry(NAMES_FILE, self.names_text().as_bytes()),
+        ]
+    }
+
+    /// Reads the sidecars from `dir` without checking them against any
+    /// manifest. Use [`open_segment`] to read them for a segment.
     ///
     /// # Errors
     /// I/O failure or malformed content.
     pub fn read(dir: &Path) -> Result<Self, BuildError> {
-        let p = dir.join(DICT_FILE);
-        let bytes = std::fs::read(&p).map_err(|e| BuildError::io(&p, &e))?;
-        if bytes.len() % 16 != 0 {
-            return Err(BuildError::Other(format!(
-                "{}: length not a multiple of 16",
-                p.display()
-            )));
+        let (d, n) = read_files(dir)?;
+        Self::parse(&d, &n)
+    }
+
+    /// Parses `dict.bin` and `names.tsv` bytes. Every names line must carry
+    /// the key of the matching dictionary entry, and that key must be the
+    /// entity key of the line's IRI.
+    ///
+    /// # Errors
+    /// Malformed content.
+    pub fn parse(dict: &[u8], names: &[u8]) -> Result<Self, BuildError> {
+        let bad = |w: &str| BuildError::Other(w.to_owned());
+        if !dict.len().is_multiple_of(16) {
+            return Err(bad("dict.bin: length not a multiple of 16"));
         }
-        let mut entities: Vec<[u8; 16]> = Vec::new();
-        for c in bytes.chunks(16) {
-            entities.push(
-                <[u8; 16]>::try_from(c)
-                    .map_err(|_| BuildError::Other("bad dictionary".to_owned()))?,
-            );
-        }
+        let entities: Vec<[u8; 16]> = dict.as_chunks::<16>().0.to_vec();
         if entities.windows(2).any(|w| w[0] >= w[1]) {
-            return Err(BuildError::Other(format!(
-                "{}: keys not strictly ascending",
-                p.display()
-            )));
+            return Err(bad("dict.bin: keys not strictly ascending"));
         }
-        let p = dir.join(NAMES_FILE);
-        let text = std::fs::read_to_string(&p).map_err(|e| BuildError::io(&p, &e))?;
+        let text = std::str::from_utf8(names).map_err(|_| bad("names.tsv: not UTF-8"))?;
         let mut info = Vec::new();
         for line in text.lines() {
             let f: Vec<&str> = line.split('\t').collect();
             let key = f.first().and_then(|k| parse_key16(k));
             let (Some(key), 4) = (key, f.len()) else {
-                return Err(BuildError::Other(format!(
-                    "{}: malformed line",
-                    p.display()
-                )));
+                return Err(bad("names.tsv: malformed line"));
             };
+            if entity_key(f[1]) != key {
+                return Err(bad("names.tsv: key does not match IRI"));
+            }
             info.push(NodeInfo {
                 key,
                 iri: f[1].to_owned(),
@@ -138,9 +153,7 @@ impl NodeStore {
             });
         }
         if info.len() != entities.len() || info.iter().zip(&entities).any(|(i, k)| i.key != *k) {
-            return Err(BuildError::Other(
-                "names.tsv does not match dict.bin".to_owned(),
-            ));
+            return Err(bad("names.tsv does not match dict.bin"));
         }
         Ok(NodeStore {
             dict: VecNodeKeys {
@@ -201,14 +214,97 @@ impl NodeStore {
     }
 }
 
+fn read_files(dir: &Path) -> Result<(Vec<u8>, Vec<u8>), BuildError> {
+    let rd = |name: &str| {
+        let p = dir.join(name);
+        std::fs::read(&p).map_err(|e| BuildError::io(&p, &e))
+    };
+    Ok((rd(DICT_FILE)?, rd(NAMES_FILE)?))
+}
+
+/// Checks that the bytes read are exactly the sidecars the signed manifest
+/// lists: same names, lengths and BLAKE3, nothing missing, nothing extra.
+fn check_sidecars(m: &Manifest, dict: &[u8], names: &[u8]) -> Result<(), BuildError> {
+    let got = [(DICT_FILE, dict), (NAMES_FILE, names)];
+    if m.sidecars.len() != got.len() {
+        return Err(BuildError::Other(
+            "segment manifest does not list exactly the node sidecars".to_owned(),
+        ));
+    }
+    for (name, bytes) in got {
+        let ok = m
+            .sidecars
+            .iter()
+            .find(|e| e.name == name)
+            .is_some_and(|e| e.len == bytes.len() as u64 && e.hash == blake3(bytes));
+        if !ok {
+            return Err(BuildError::Other(format!(
+                "{name} does not match the signed segment manifest"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn hash_of(s: &str) -> Result<[u8; 32], BuildError> {
+    parse_hex32(s).ok_or_else(|| BuildError::Other(format!("pack_hash `{s}` is not 64 hex digits")))
+}
+
+/// The manifest `packs` entries for `pack` and its declared dependencies,
+/// sorted and unique.
+///
+/// # Errors
+/// A `pack_hash` that is not 64 hex digits.
+pub fn pack_refs(pack: &Pack) -> Result<Vec<PackRef>, BuildError> {
+    let mut v = vec![PackRef {
+        name: pack.manifest.name.clone(),
+        version: pack.manifest.version.clone(),
+        pack_hash: hash_of(&pack.pack_hash)?,
+    }];
+    for d in &pack.manifest.depends {
+        v.push(PackRef {
+            name: d.name.clone(),
+            version: d.version.clone(),
+            pack_hash: hash_of(&d.pack_hash)?,
+        });
+    }
+    v.sort();
+    v.dedup();
+    Ok(v)
+}
+
+/// Fails unless `pack` (name, version and `pack_hash`) is one of the packs
+/// the segment was built from (H.3). Ids in the segment mean nothing under
+/// any other pack.
+///
+/// # Errors
+/// The pack is not recorded in the manifest.
+pub fn check_pack(m: &Manifest, pack: &Pack) -> Result<(), BuildError> {
+    let me = PackRef {
+        name: pack.manifest.name.clone(),
+        version: pack.manifest.version.clone(),
+        pack_hash: hash_of(&pack.pack_hash)?,
+    };
+    if m.packs.contains(&me) {
+        return Ok(());
+    }
+    Err(BuildError::Other(format!(
+        "pack {} {} (pack_hash {}) is not the pack this segment was built from",
+        pack.manifest.name, pack.manifest.version, pack.pack_hash
+    )))
+}
+
 /// Opens and fully validates the segment directory `seg_dir`, reading the
-/// node store from its parent directory.
+/// node store from its parent directory and checking it against the signed
+/// manifest. With `pack`, also fails unless the pack is the one the
+/// segment was built from.
 ///
 /// # Errors
 /// Any read or validation failure.
 pub fn open_segment(
     seg_dir: &Path,
     trusted: &[VerifyingKey],
+    pack: Option<&Pack>,
 ) -> Result<(Segment, NodeStore), BuildError> {
     let seg_dir = seg_dir
         .canonicalize()
@@ -217,12 +313,18 @@ pub fn open_segment(
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| BuildError::Other("segment directory has no parent".to_owned()))?;
-    let store = NodeStore::read(&parent)?;
+    // The same bytes are parsed, used to open and hash-checked.
+    let (dict, names) = read_files(&parent)?;
+    let store = NodeStore::parse(&dict, &names)?;
     let opts = OpenOptions {
         trusted_keys: trusted,
         dict: &store.dict as &dyn NodeKeys,
         blind_key: &BLIND_KEY,
     };
     let seg = Segment::open(&seg_dir, &opts)?;
+    check_sidecars(seg.manifest(), &dict, &names)?;
+    if let Some(p) = pack {
+        check_pack(seg.manifest(), p)?;
+    }
     Ok((seg, store))
 }
