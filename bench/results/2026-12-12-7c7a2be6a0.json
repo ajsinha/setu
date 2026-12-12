@@ -1,7 +1,7 @@
 {
   "date": "2026-12-12",
-  "commit": "a97b012647",
-  "tree_dirty": true,
+  "commit": "7c7a2be6a0",
+  "tree_dirty": false,
   "profile": "release",
   "toolchain": "rustc 1.98.1 (48a229cea 2026-09-01)",
   "machine": {
@@ -14,8 +14,8 @@
     "rows": 1000000,
     "total_bytes": 40471655,
     "bytes_per_edge": 40.47,
-    "build_ms": 2016.7,
-    "open_validate_ms": 951.4,
+    "build_ms": 3997.5,
+    "open_validate_ms": 1899.3,
     "files": {
       "docs.tab": {
         "bytes": 960064,
@@ -95,7 +95,7 @@
       "total_bytes": 3435,
       "bytes_per_edge": 245.4,
       "build_ms": 0,
-      "open_validate_ms_incl_process_start": 4.26,
+      "open_validate_ms_incl_process_start": 24.09,
       "files": {
         "docs.tab": {
           "bytes": 160,
